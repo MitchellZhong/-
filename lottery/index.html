@@ -32,7 +32,7 @@
   .stat.bad { background:#fef2f2; color:var(--bad); }
   .current { text-align:center; font-size:34px; font-weight:700; min-height:56px; color:var(--accent); margin:6px 0 14px; }
   .seq { display:flex; flex-wrap:wrap; gap:8px; }
-  .chip { background:#f9fafb; border:1px solid #e5e7eb; border-radius:8px; padding:6px 10px; font-size:14px; min-width:90px; }
+  .chip { background:#f9fafb; border:1px solid #e5e7eb; border-radius:8px; padding:6px 10px; font-size:14px; }
   .chip small { color:var(--muted); margin-right:6px; }
   .chip.new { background:#eef2ff; border-color:#c7d2fe; }
   h3 { font-size:14px; margin:18px 0 8px; color:var(--muted); }
@@ -44,7 +44,7 @@
 <body>
 <header>
   <h1>抽签器</h1>
-  <p>每个人至少被抽中一次 · 同一人不会连续被抽中（可关闭）</p>
+  <p>每次抽 m 人，共抽 n 次 · 每人至少被抽中一次 · 相邻两次不会有同一人（可关闭）</p>
 </header>
 <main>
   <section class="card">
@@ -52,7 +52,9 @@
     <textarea id="names"></textarea>
     <div class="row">
       <label>抽签次数 n</label>
-      <input type="number" id="n" min="1" value="40">
+      <input type="number" id="n" min="1" value="4">
+      <label>每次抽取人数 m</label>
+      <input type="number" id="m" min="1" value="4">
     </div>
     <div class="row">
       <label><input type="checkbox" id="noConsec" checked> 同一人不能连续被抽中</label>
@@ -79,23 +81,24 @@
 <script>
 (function () {
   const $ = id => document.getElementById(id);
-  const DEFAULT_NAMES = `何敦远 林靖睿 王云祺 卓辰烨
-蔡煜铭 戴晖洋 胡梓彬 王墨
+  const DEFAULT_NAMES = `付致远 林靖睿 王云祺 卓辰烨
+蔡煜铭 戴晔洋 胡梓彬 王墨
 肖羽凡 叶谨豪 元昊 何昊阳
-黄禹希 麦修乾 肖俊龙 林立成`;
+黄禹滔 麦修乾 肖肖龙 林立成`;
   $('names').value = DEFAULT_NAMES;
 
   let timer = null;
   let names = [];
-  let seq = [];
+  let rounds = [];
   let shown = 0;
 
   function updateInfo() {
     names = Lottery.parseNames($('names').value);
     const n = parseInt($('n').value, 10);
-    const minN = names.length;
-    $('info').textContent = `当前 ${names.length} 人，n 最小为 ${minN}`;
-    return { n, minN };
+    const m = parseInt($('m').value, 10);
+    const need = Math.ceil(names.length / (m || 1));
+    $('info').textContent = `当前 ${names.length} 人；要求 n×m ≥ ${names.length}（即 n ≥ ${need}，当 m=${m}）`;
+    return { n, m };
   }
 
   function renderCounts(hits) {
@@ -106,42 +109,44 @@
   }
 
   function renderStats(v) {
-    const cls = v ? (v.allCovered && !v.hasConsecutive ? 'ok' : 'bad') : '';
     const covered = v ? names.length - v.hits.filter(h => h === 0).length : 0;
     $('stats').innerHTML = `
       <div class="stat">人数 <b>${names.length}</b></div>
-      <div class="stat">已抽次数 <b>${shown}/${seq.length}</b></div>
+      <div class="stat">已抽 <b>${shown}/${rounds.length}</b> 次</div>
       ${v ? `<div class="stat ${v.allCovered ? 'ok' : 'bad'}">已覆盖 <b>${covered}/${names.length}</b></div>
-      <div class="stat ${v.hasConsecutive ? 'bad' : 'ok'}">${$('noConsec').checked ? (v.hasConsecutive ? '存在连续重复' : '无连续重复 ✓') : '连续重复不限制'}</div>` : ''}`;
+      <div class="stat ${v.hasConsecutive ? 'bad' : 'ok'}">${$('noConsec').checked ? (v.hasConsecutive ? '相邻有重复' : '相邻无重复 ✓') : '相邻重复不限制'}</div>` : ''}`;
   }
 
   function finish() {
     clearInterval(timer); timer = null;
-    shown = seq.length;
+    shown = rounds.length;
     $('current').textContent = '抽签完成';
     $('skip').disabled = true;
     $('start').disabled = false;
     const hits = new Array(names.length).fill(0);
-    seq.forEach(i => hits[i]++);
-    renderStats(Lottery.verify(seq, names.length));
+    rounds.forEach(r => r.forEach(i => hits[i]++));
+    renderStats(Lottery.verify(rounds, names.length));
     renderCounts(hits);
     document.querySelectorAll('.chip.new').forEach(el => el.classList.remove('new'));
   }
 
-  function showChip(k, i) {
+  function roundText(round) {
+    return round.map(i => names[i]).join('、');
+  }
+
+  function showChip(k, round) {
     const d = document.createElement('div');
     d.className = 'chip new';
-    d.innerHTML = `<small>${k + 1}</small>${names[i]}`;
+    d.innerHTML = `<small>${k + 1}</small>${roundText(round)}`;
     $('seq').appendChild(d);
     setTimeout(() => d.classList.remove('new'), 400);
   }
 
   $('start').addEventListener('click', () => {
     $('error').textContent = '';
-    const { n } = updateInfo();
+    const { n, m } = updateInfo();
     try {
-      if (!Number.isInteger(n) || n < 1) throw new Error('请输入有效的抽签次数');
-      seq = Lottery.generate(names.length, n, { noConsecutive: $('noConsec').checked });
+      rounds = Lottery.generate(names.length, n, m, { noConsecutive: $('noConsec').checked });
     } catch (e) {
       $('error').textContent = e.message;
       return;
@@ -153,9 +158,9 @@
     $('start').disabled = true;
     $('skip').disabled = false;
     timer = setInterval(() => {
-      if (shown >= seq.length) return finish();
-      showChip(shown, seq[shown]);
-      $('current').textContent = names[seq[shown]];
+      if (shown >= rounds.length) return finish();
+      showChip(shown, rounds[shown]);
+      $('current').textContent = roundText(rounds[shown]);
       shown++;
       renderStats(null);
     }, 120);
@@ -164,12 +169,13 @@
   $('skip').addEventListener('click', () => {
     if (!timer) return;
     $('seq').innerHTML = '';
-    seq.forEach((i, k) => { const d = document.createElement('div'); d.className = 'chip'; d.innerHTML = `<small>${k + 1}</small>${names[i]}`; $('seq').appendChild(d); });
+    rounds.forEach((r, k) => { const d = document.createElement('div'); d.className = 'chip'; d.innerHTML = `<small>${k + 1}</small>${roundText(r)}`; $('seq').appendChild(d); });
     finish();
   });
 
   $('names').addEventListener('input', updateInfo);
   $('n').addEventListener('input', updateInfo);
+  $('m').addEventListener('input', updateInfo);
   updateInfo();
 })();
 </script>
