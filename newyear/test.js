@@ -1,7 +1,7 @@
 const fs = require('fs');
 const L = require('./logic.js');
 const ROSTER = new Function(fs.readFileSync(__dirname + '/roster.js', 'utf8') + '; return ROSTER;')()
-  .map(([id, name]) => ({ id, name }));
+  ;
 let fails = 0;
 const check = (c, msg) => { if (!c) { if (fails < 10) console.log('FAIL', msg); fails++; } };
 check(ROSTER.length === 46, 'roster 46');
