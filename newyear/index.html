@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>元旦抽签</title>
+<style>
+  :root { --bg:#fff7f0; --card:#fff; --ink:#1f2937; --muted:#6b7280; --accent:#dc2626; --gold:#d97706; --boy:#2563eb; --girl:#db2777; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); }
+  header { text-align:center; padding:24px 16px 4px; }
+  header h1 { margin:0; font-size:26px; }
+  header p { margin:6px 0 0; color:var(--muted); font-size:14px; }
+  main { max-width:960px; margin:0 auto; padding:16px; display:grid; gap:16px; }
+  .card { background:var(--card); border-radius:14px; padding:18px; box-shadow:0 2px 10px rgba(0,0,0,.06); }
+  h2 { font-size:18px; margin:0 0 10px; }
+  .btns { display:flex; gap:10px; flex-wrap:wrap; margin:12px 0; }
+  button { border:0; border-radius:10px; padding:10px 18px; font-size:15px; cursor:pointer; background:var(--accent); color:#fff; }
+  button.secondary { background:#e5e7eb; color:var(--ink); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .muted { color:var(--muted); font-size:13px; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:700px){ .cols { grid-template-columns:1fr; } }
+  h3 { font-size:15px; margin:4px 0 8px; }
+  .boy h3 { color:var(--boy); }
+  .girl h3 { color:var(--girl); }
+  .pair { display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; background:#f9fafb; margin-bottom:6px; font-size:15px; }
+  .pair .no { color:var(--muted); font-size:12px; min-width:26px; }
+  .pair .arrow { color:var(--muted); }
+  .pair.new { background:#fef3c7; }
+  .winners { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; min-height:90px; align-items:center; }
+  .winner { background:linear-gradient(135deg,#fde68a,#f59e0b); color:#7c2d12; border-radius:14px; padding:18px 26px; font-size:26px; font-weight:700; min-width:160px; text-align:center; }
+  .winner small { display:block; font-size:12px; font-weight:400; }
+  .rolling { font-size:26px; color:var(--gold); text-align:center; min-height:40px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎁 元旦交换礼物抽签</h1>
+  <p>1–32 号为男生，33–46 号为女生，男女分开抽</p>
+</header>
+<main>
+  <section class="card">
+    <h2>第一部分：交换礼物</h2>
+    <p class="muted">规则：男生、女生分别进行。每次取当前学号最小的人，再从学号比他大的剩余同性同学中随机抽一人交换；两人移出名单，直到抽完。</p>
+    <div class="btns">
+      <button id="startEx">开始抽交换</button>
+      <button id="skipEx" class="secondary" disabled>全部显示</button>
+      <button id="resetEx" class="secondary">重新抽</button>
+    </div>
+    <div class="cols">
+      <div class="boy"><h3>男生（1–32）</h3><div id="boyPairs"></div></div>
+      <div class="girl"><h3>女生（33–46）</h3><div id="girlPairs"></div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>第二部分：大奖（抽 2 人）</h2>
+    <p class="muted">从全部 46 人中随机抽取 2 名获奖者。</p>
+    <div class="btns">
+      <button id="startPrize">抽大奖</button>
+    </div>
+    <div class="rolling" id="rolling"></div>
+    <div class="winners" id="winners"></div>
+  </section>
+</main>
+
+<script src="roster.js"></script>
+<script src="logic.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const byId = new Map(ROSTER.map(s => [s.id, s]));
+  const label = id => `${String(id).padStart(2, '0')} ${byId.get(id).name}`;
+  const rng = Math.random;
+
+  let plan = null;   // { boys: [pairs], girls: [pairs] } 当前本轮结果
+  let steps = [];    // 逐个展示的步骤 [{ group, pair }]
+  let shown = 0;
+  let timer = null;
+
+  function renderAll(list) {
+    $('boyPairs').innerHTML = '';
+    $('girlPairs').innerHTML = '';
+    let bi = 0, gi = 0;
+    list.forEach(s => {
+      const el = document.createElement('div');
+      el.className = 'pair' + (s.isNew ? ' new' : '');
+      const n = s.group === 'boys' ? ++bi : ++gi;
+      el.innerHTML = `<span class="no">${s.group === 'boys' ? '男' : '女'}${n}</span>` +
+        `<span>${label(s.pair[0])}</span><span class="arrow">⇄</span><span>${label(s.pair[1])}</span>`;
+      $(s.group === 'boys' ? 'boyPairs' : 'girlPairs').appendChild(el);
+    });
+  }
+
+  function finishExchange() {
+    clearInterval(timer); timer = null;
+    $('startEx').disabled = false;
+    $('skipEx').disabled = true;
+    renderAll(steps.map(s => ({ ...s, isNew: false })));
+  }
+
+  $('startEx').addEventListener('click', () => {
+    const r = NewYear.exchange(ROSTER, rng);
+    if (r.boys.leftover.length || r.girls.leftover.length) {
+      alert('有人没有配对到，请检查名单人数');
+      return;
+    }
+    // 逐个展示：男生与女生的每一对按抽出的顺序交替显示
+    // 男女各自按学号顺序展示，两组交替推进
+    const bq = r.boys.pairs.map(p => ({ group: 'boys', pair: p }));
+    const gq = r.girls.pairs.map(p => ({ group: 'girls', pair: p }));
+    const order = [];
+    while (bq.length || gq.length) {
+      if (bq.length) order.push(bq.shift());
+      if (gq.length) order.push(gq.shift());
+    }
+    steps = order;
+    shown = 0;
+    $('boyPairs').innerHTML = '';
+    $('girlPairs').innerHTML = '';
+    $('startEx').disabled = true;
+    $('skipEx').disabled = false;
+    const shownList = [];
+    timer = setInterval(() => {
+      if (shown >= steps.length) return finishExchange();
+      const s = steps[shown++];
+      shownList.push({ ...s, isNew: true });
+      renderAll(shownList);
+    }, 700);
+  });
+
+  $('skipEx').addEventListener('click', () => {
+    if (!timer) return;
+    finishExchange();
+  });
+
+  $('resetEx').addEventListener('click', () => {
+    clearInterval(timer); timer = null;
+    steps = [];
+    $('boyPairs').innerHTML = '';
+    $('girlPairs').innerHTML = '';
+    $('startEx').disabled = false;
+    $('skipEx').disabled = true;
+  });
+
+  $('startPrize').addEventListener('click', () => {
+    const btn = $('startPrize');
+    btn.disabled = true;
+    $('winners').innerHTML = '';
+    let n = 0;
+    const roll = setInterval(() => {
+      const s = ROSTER[Math.floor(rng() * ROSTER.length)];
+      $('rolling').textContent = label(s.id);
+      if (++n >= 25) {
+        clearInterval(roll);
+        const [w1, w2] = NewYear.drawWinners(ROSTER, 2, rng);
+        $('rolling').textContent = '';
+        $('winners').innerHTML = [w1, w2].map((w, i) =>
+          `<div class="winner"><small>大奖 ${i + 1}</small>${w.id < 10 ? '0' + w.id : w.id} ${w.name}</div>`).join('');
+        btn.disabled = false;
+      }
+    }, 80);
+  });
+})();
+</script>
+</body>
+</html>

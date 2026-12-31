@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>抽签器</title>
+<style>
+  :root { --bg:#f4f6fb; --card:#fff; --ink:#1f2937; --muted:#6b7280; --accent:#4f46e5; --ok:#059669; --bad:#dc2626; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background:var(--bg); color:var(--ink); }
+  header { text-align:center; padding:28px 16px 8px; }
+  header h1 { margin:0; font-size:26px; }
+  header p { margin:6px 0 0; color:var(--muted); font-size:14px; }
+  main { max-width:1000px; margin:0 auto; padding:16px; display:grid; grid-template-columns: 340px 1fr; gap:16px; }
+  @media (max-width:800px){ main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border-radius:14px; padding:18px; box-shadow:0 2px 10px rgba(0,0,0,.06); }
+  h2 { font-size:16px; margin:0 0 12px; }
+  textarea { width:100%; height:260px; border:1px solid #d1d5db; border-radius:10px; padding:10px; font-size:14px; line-height:1.7; resize:vertical; }
+  .row { display:flex; align-items:center; gap:10px; margin-top:12px; flex-wrap:wrap; }
+  .row label { font-size:14px; color:var(--muted); }
+  input[type=number] { width:100px; padding:8px; border:1px solid #d1d5db; border-radius:8px; font-size:15px; }
+  .hint { font-size:12px; color:var(--muted); margin-top:6px; }
+  button { border:0; border-radius:10px; padding:10px 18px; font-size:15px; cursor:pointer; background:var(--accent); color:#fff; }
+  button.secondary { background:#e5e7eb; color:var(--ink); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .btns { display:flex; gap:10px; margin-top:16px; flex-wrap:wrap; }
+  .error { color:var(--bad); font-size:14px; margin-top:10px; min-height:18px; }
+  .stats { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
+  .stat { background:#eef2ff; border-radius:10px; padding:8px 12px; font-size:13px; }
+  .stat b { font-size:16px; }
+  .stat.ok { background:#ecfdf5; color:var(--ok); }
+  .stat.bad { background:#fef2f2; color:var(--bad); }
+  .current { text-align:center; font-size:34px; font-weight:700; min-height:56px; color:var(--accent); margin:6px 0 14px; }
+  .seq { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { background:#f9fafb; border:1px solid #e5e7eb; border-radius:8px; padding:6px 10px; font-size:14px; }
+  .chip small { color:var(--muted); margin-right:6px; }
+  .chip.new { background:#eef2ff; border-color:#c7d2fe; }
+  h3 { font-size:14px; margin:18px 0 8px; color:var(--muted); }
+  .counts { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:6px; }
+  .count { font-size:14px; padding:6px 10px; border-radius:8px; background:#f9fafb; display:flex; justify-content:space-between; }
+  .count.zero { background:#fef2f2; color:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>抽签器</h1>
+  <p>每次抽 m 人，共抽 n 次 · 每人至少被抽中一次 · 相邻两次不会有同一人（可关闭）</p>
+</header>
+<main>
+  <section class="card">
+    <h2>名单（每行一个，也可用逗号/空格分隔）</h2>
+    <textarea id="names"></textarea>
+    <div class="row">
+      <label>抽签次数 n</label>
+      <input type="number" id="n" min="1" value="4">
+      <label>每次抽取人数 m</label>
+      <input type="number" id="m" min="1" value="4">
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="noConsec" checked> 同一人不能连续被抽中</label>
+    </div>
+    <div class="hint" id="info"></div>
+    <div class="btns">
+      <button id="start">开始抽签</button>
+      <button id="skip" class="secondary" disabled>跳过动画</button>
+    </div>
+    <div class="error" id="error"></div>
+  </section>
+
+  <section class="card">
+    <h2>结果</h2>
+    <div class="stats" id="stats"></div>
+    <div class="current" id="current"></div>
+    <div class="seq" id="seq"></div>
+    <h3>每人被抽中次数</h3>
+    <div class="counts" id="counts"></div>
+  </section>
+</main>
+
+<script src="draw.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const DEFAULT_NAMES = `付致远 林靖睿 王云祺 卓辰烨
+蔡煜铭 戴晔洋 胡梓彬 王墨
+肖羽凡 叶谨豪 元昊 何昊阳
+黄禹滔 麦修乾 肖肖龙 林立成`;
+  $('names').value = DEFAULT_NAMES;
+
+  let timer = null;
+  let names = [];
+  let rounds = [];
+  let shown = 0;
+
+  function updateInfo() {
+    names = Lottery.parseNames($('names').value);
+    const n = parseInt($('n').value, 10);
+    const m = parseInt($('m').value, 10);
+    const need = Math.ceil(names.length / (m || 1));
+    $('info').textContent = `当前 ${names.length} 人；要求 n×m ≥ ${names.length}（即 n ≥ ${need}，当 m=${m}）`;
+    return { n, m };
+  }
+
+  function renderCounts(hits) {
+    $('counts').innerHTML = names.map((nm, i) => {
+      const h = hits ? hits[i] : 0;
+      return `<div class="count ${h === 0 ? 'zero' : ''}"><span>${nm}</span><b>${h}</b></div>`;
+    }).join('');
+  }
+
+  function renderStats(v) {
+    const covered = v ? names.length - v.hits.filter(h => h === 0).length : 0;
+    $('stats').innerHTML = `
+      <div class="stat">人数 <b>${names.length}</b></div>
+      <div class="stat">已抽 <b>${shown}/${rounds.length}</b> 次</div>
+      ${v ? `<div class="stat ${v.allCovered ? 'ok' : 'bad'}">已覆盖 <b>${covered}/${names.length}</b></div>
+      <div class="stat ${v.hasConsecutive ? 'bad' : 'ok'}">${$('noConsec').checked ? (v.hasConsecutive ? '相邻有重复' : '相邻无重复 ✓') : '相邻重复不限制'}</div>` : ''}`;
+  }
+
+  function finish() {
+    clearInterval(timer); timer = null;
+    shown = rounds.length;
+    $('current').textContent = '抽签完成';
+    $('skip').disabled = true;
+    $('start').disabled = false;
+    const hits = new Array(names.length).fill(0);
+    rounds.forEach(r => r.forEach(i => hits[i]++));
+    renderStats(Lottery.verify(rounds, names.length));
+    renderCounts(hits);
+    document.querySelectorAll('.chip.new').forEach(el => el.classList.remove('new'));
+  }
+
+  function roundText(round) {
+    return round.map(i => names[i]).join('、');
+  }
+
+  function showChip(k, round) {
+    const d = document.createElement('div');
+    d.className = 'chip new';
+    d.innerHTML = `<small>${k + 1}</small>${roundText(round)}`;
+    $('seq').appendChild(d);
+    setTimeout(() => d.classList.remove('new'), 400);
+  }
+
+  $('start').addEventListener('click', () => {
+    $('error').textContent = '';
+    const { n, m } = updateInfo();
+    try {
+      rounds = Lottery.generate(names.length, n, m, { noConsecutive: $('noConsec').checked });
+    } catch (e) {
+      $('error').textContent = e.message;
+      return;
+    }
+    $('seq').innerHTML = '';
+    shown = 0;
+    renderCounts(null);
+    renderStats(null);
+    $('start').disabled = true;
+    $('skip').disabled = false;
+    timer = setInterval(() => {
+      if (shown >= rounds.length) return finish();
+      showChip(shown, rounds[shown]);
+      $('current').textContent = roundText(rounds[shown]);
+      shown++;
+      renderStats(null);
+    }, 120);
+  });
+
+  $('skip').addEventListener('click', () => {
+    if (!timer) return;
+    $('seq').innerHTML = '';
+    rounds.forEach((r, k) => { const d = document.createElement('div'); d.className = 'chip'; d.innerHTML = `<small>${k + 1}</small>${roundText(r)}`; $('seq').appendChild(d); });
+    finish();
+  });
+
+  $('names').addEventListener('input', updateInfo);
+  $('n').addEventListener('input', updateInfo);
+  $('m').addEventListener('input', updateInfo);
+  updateInfo();
+})();
+</script>
+</body>
+</html>
